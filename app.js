@@ -3,7 +3,6 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const cloudinary = require('cloudinary').v2;
 const AdmZip = require('adm-zip');
-const archiver = require('archiver'); // if you need ZIP downloads later
 
 // --- CONFIGURATION ---
 const NEW_RENDER_URL = 'https://your-new-app.onrender.com'; // <--- UPDATE THIS LATER
