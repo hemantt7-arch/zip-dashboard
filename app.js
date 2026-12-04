@@ -5,7 +5,7 @@ const cloudinary = require('cloudinary').v2;
 const AdmZip = require('adm-zip');
 
 // --- CONFIGURATION ---
-const NEW_RENDER_URL = 'https://your-new-app.onrender.com'; // <--- UPDATE THIS LATER
+const NEW_RENDER_URL = 'https://zip-dashboard-kospl.onrender.com'; // <--- UPDATE THIS LATER
 cloudinary.config({
   cloud_name: 'eqzwcuhn',
   api_key: '964118893375683',
