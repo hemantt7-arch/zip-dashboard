@@ -3,9 +3,10 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const cloudinary = require('cloudinary').v2;
 const AdmZip = require('adm-zip');
+const https = require('https');
 
 // --- CONFIGURATION ---
-const NEW_RENDER_URL = 'https://zip-dashboard-kospl.onrender.com'; // <--- UPDATE THIS LATER
+const NEW_RENDER_URL = 'https://zip-dashboard-kospl.onrender.com'; // <--- YOUR NEW URL
 cloudinary.config({
   cloud_name: 'eqzwcuhn',
   api_key: '964118893375683',
@@ -107,7 +108,6 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
                     folder: `zip-dashboards/${sessionId}`,
                     resource_type: 'auto',
                     public_id: safeName,
-                    // Save the Dashboard Name in the context so we can retrieve it later
                     context: `dashboardName=${encodeURIComponent(dashboardName)}`
                 }, (error, result) => {
                     if (error) reject(error);
@@ -151,7 +151,6 @@ app.get('/dashboard/:id', async (req, res) => {
         // Build the list of files
         let listHtml = '';
         result.resources.forEach(f => {
-            // Extract the filename from the public_id
             const fileName = f.public_id.replace(`zip-dashboards/${sessionId}/`, '');
             const encodedId = encodeURIComponent(f.public_id);
             
@@ -228,7 +227,7 @@ app.get('/download/:publicId', async (req, res) => {
 
         res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(originalName)}"`);
         
-        require('https').get(result.secure_url, (fileStream) => {
+        https.get(result.secure_url, (fileStream) => {
             fileStream.pipe(res);
         }).on('error', (err) => {
             res.status(500).send('Error downloading file');
