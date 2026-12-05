@@ -218,26 +218,39 @@ app.get('/dashboard/:id', async (req, res) => {
 });
 
 // ---------- Download Single File ----------
+// ---------- Download Single File ----------
 app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
-        const originalName = publicId.split('/').pop();
+        const originalName = publicId.split('---').pop();
         
-        const result = await cloudinary.api.resource(publicId, { resource_type: 'auto' });
-
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(originalName)}"`);
-        
-        https.get(result.secure_url, (fileStream) => {
-            fileStream.pipe(res);
-        }).on('error', (err) => {
-            res.status(500).send('Error downloading file');
+        const result = await cloudinary.api.resources({
+            type: 'upload',
+            prefix: publicId,
+            max_results: 1
         });
 
-    } catch (err) {
-        res.status(500).send('Error generating download link.');
-    }
-});
+        if (!result.resources || result.resources.length === 0) return res.status(404).send('File not found.');
 
-app.listen(PORT, () => {
-    console.log('✅ ZIP Dashboard running on port ' + PORT);
+        if (isExpired(result.resources[0].created_at)) {
+            cloudinary.uploader.destroy(publicId);
+            return res.status(410).send('This file has expired and been deleted.');
+        }
+
+        const fileUrl = result.resources[0].secure_url;
+        
+        // Use fetch to download the file into memory (handles redirects automatically)
+        const response = await fetch(fileUrl);
+        if (!response.ok) throw new Error('Failed to fetch from Cloudinary');
+        
+        const buffer = Buffer.from(await response.arrayBuffer());
+        
+        // Send the intact buffer to the user
+        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(originalName)}"`);
+        res.send(buffer);
+
+    } catch (err) {
+        console.error("Download Error:", err);
+        res.status(500).send('Error downloading file.');
+    }
 });
