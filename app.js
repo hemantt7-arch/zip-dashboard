@@ -35,16 +35,20 @@ app.get('/', async (req, res) => {
             const folders = {};
 
             result.resources.forEach(f => {
-                // Path format: zip-dashboards/SESSIONID/FolderName|||FileName.pdf
+                // Path format: zip-dashboards/SESSIONID/FolderName__SEP__FileName.pdf
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
-                    const nameParts = parts[2].split('|||');
+                    const nameParts = parts[2].split('__SEP__');
                     
                     if (!folders[sessionId]) {
                         let name = "Untitled Folder";
                         if (nameParts.length > 1) {
-                            name = decodeURIComponent(nameParts[0]);
+                            // Decode the folder name back to normal
+                            const decodedName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
+                            if (decodedName && decodedName !== 'undefined') {
+                                name = decodedName;
+                            }
                         } else if (f.created_at) {
                             name = "Folder (" + new Date(f.created_at).toLocaleDateString() + ")";
                         }
@@ -100,7 +104,8 @@ app.get('/', async (req, res) => {
         <div class="box">
             <h3>Upload a ZIP Folder</h3>
             <form id="uploadForm" enctype="multipart/form-data">
-                <input type="text" id="dashName" placeholder="Folder Name (e.g., Jan Payroll) - Required" required>
+                <!-- BUG FIXED HERE: Added name="dashName" -->
+                <input type="text" id="dashName" name="dashName" placeholder="Folder Name (e.g., Jan Payroll) - Required" required>
                 <input type="file" name="zipFile" accept=".zip" required>
                 <button type="submit">Upload & Extract ZIP</button>
             </form>
@@ -145,7 +150,8 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No ZIP file uploaded.' });
         
-        const dashboardName = req.body.dashName;
+        // Safely fallback if name is somehow missing
+        const dashboardName = req.body.dashName || "Untitled Folder";
         const sessionId = uuidv4();
         
         const zip = new AdmZip(req.file.buffer);
@@ -158,14 +164,14 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             const originalName = entry.entryName;
             const safeName = originalName.replace(/[^a-zA-Z0-9.\-\/]/g, '_');
             
-            // PATH-BASED FIX: Save the name directly into the file path with "|||" separator
+            // Save the name directly into the path with a safe separator
             const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
 
             await new Promise((resolve, reject) => {
                 const uploadStream = cloudinary.uploader.upload_stream({
                     folder: `zip-dashboards/${sessionId}`,
                     resource_type: 'auto',
-                    public_id: `${safeDashName}|||${safeName}`
+                    public_id: `${safeDashName}__SEP__${safeName}`
                 }, (error, result) => {
                     if (error) reject(error);
                     else resolve(result);
@@ -201,9 +207,12 @@ app.get('/dashboard/:id', async (req, res) => {
         // Extract the name from the first file's path
         const firstFileParts = result.resources[0].public_id.split('/');
         if (firstFileParts.length >= 3) {
-            const nameParts = firstFileParts[2].split('|||');
+            const nameParts = firstFileParts[2].split('__SEP__');
             if (nameParts.length > 1) {
-                dashboardName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
+                const decodedName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
+                if (decodedName && decodedName !== 'undefined') {
+                    dashboardName = decodedName;
+                }
             }
         }
 
@@ -213,7 +222,7 @@ app.get('/dashboard/:id', async (req, res) => {
             let fileName = parts[2];
             
             // Remove the hidden prefix to show only the real file name
-            const nameParts = fileName.split('|||');
+            const nameParts = fileName.split('__SEP__');
             if (nameParts.length > 1) {
                 fileName = nameParts[1];
             }
@@ -292,11 +301,10 @@ app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
         
-        // Extract the real filename (removing the folder name prefix)
         let originalName = publicId.split('/').pop();
-        const nameParts = originalName.split('|||');
+        const nameParts = originalName.split('__SEP__');
         if (nameParts.length > 1) {
-            originalName = nameParts[1];
+            originalName = nameParts[1]; // Remove the folder name prefix for the download
         }
         
         const result = await cloudinary.api.resource(publicId, { resource_type: 'auto' });
