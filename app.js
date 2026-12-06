@@ -66,11 +66,17 @@ app.get('/', async (req, res) => {
             if (folderArray.length > 0) {
                 foldersHtml = folderArray.map(folder => `
                     <div class="folder-card">
-                        <div>
-                            <h4 style="margin: 0 0 5px 0; color: #333;">📁 ${folder.name}</h4>
-                            <span style="font-size: 13px; color: #666;">${folder.fileCount} files inside</span>
+                        <div style="display: flex; align-items: center; gap: 15px;">
+                            <input type="checkbox" class="folder-checkbox" data-id="${folder.id}" onchange="toggleBulkDelete()" style="transform: scale(1.5); cursor: pointer;">
+                            <div>
+                                <h4 style="margin: 0 0 5px 0; color: #333;">📁 ${folder.name}</h4>
+                                <span style="font-size: 13px; color: #666;">${folder.fileCount} files inside</span>
+                            </div>
                         </div>
-                        <a href="/dashboard/${folder.id}" class="btn-view">View Files</a>
+                        <div style="display: flex; gap: 10px;">
+                            <a href="/dashboard/${folder.id}" class="btn-view">View Files</a>
+                            <button class="btn-delete" onclick="deleteFolder('${folder.id}')">🗑️ Delete</button>
+                        </div>
                     </div>
                 `).join('');
             }
@@ -86,16 +92,20 @@ app.get('/', async (req, res) => {
             body { font-family: Arial, sans-serif; max-width: 700px; margin: 40px auto; padding: 20px; background-color: #f9f9f9; }
             .box { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }
             h2 { color: #333; text-align: center; }
-            h3 { color: #555; margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+            h3 { color: #555; margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
             input[type="text"], input[type="file"] { margin: 10px 0; display: block; width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
-            button { background: #0056b3; color: white; border: none; padding: 12px; border-radius: 5px; cursor: pointer; font-size: 16px; width: 100%; font-weight: bold; }
-            button:hover { background: #004494; }
+            button.btn-upload { background: #0056b3; color: white; border: none; padding: 12px; border-radius: 5px; cursor: pointer; font-size: 16px; width: 100%; font-weight: bold; }
+            button.btn-upload:hover { background: #004494; }
             .error { color: #d9534f; font-weight: bold; margin-top: 15px; text-align: center; }
             .success { color: #28a745; font-weight: bold; margin-top: 15px; text-align: center; }
             .folder-card { display: flex; justify-content: space-between; align-items: center; background: #f9f9f9; border: 1px solid #ddd; padding: 15px; margin-bottom: 10px; border-radius: 6px; }
             .folder-card:hover { background: #f1f1f1; }
-            .btn-view { background: #28a745; color: white; padding: 8px 15px; text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: bold; width: auto; display: inline-block; }
+            .btn-view { background: #28a745; color: white; padding: 8px 15px; text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: bold; }
             .btn-view:hover { background: #218838; }
+            .btn-delete { background: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 4px; font-size: 14px; font-weight: bold; cursor: pointer; }
+            .btn-delete:hover { background: #c82333; }
+            .btn-bulk-delete { background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-size: 13px; font-weight: bold; cursor: pointer; display: none; }
+            .btn-bulk-delete:hover { background: #c82333; }
         </style></head><body>
         
         <h2>📦 KOSPL ZIP Distributor</h2>
@@ -105,13 +115,16 @@ app.get('/', async (req, res) => {
             <form id="uploadForm" enctype="multipart/form-data">
                 <input type="text" id="dashName" name="dashName" placeholder="Folder Name (e.g., Jan Payroll) - Required" required>
                 <input type="file" name="zipFile" accept=".zip" required>
-                <button type="submit">Upload & Extract ZIP</button>
+                <button type="submit" class="btn-upload">Upload & Extract ZIP</button>
             </form>
             <div id="status"></div>
         </div>
 
         <div class="box">
-            <h3>Available Folders</h3>
+            <h3>
+                Available Folders 
+                <button id="bulkDeleteBtn" class="btn-bulk-delete" onclick="deleteSelectedFolders()">🗑️ Delete Selected</button>
+            </h3>
             ${foldersHtml}
         </div>
 
@@ -137,6 +150,40 @@ app.get('/', async (req, res) => {
                     status.innerHTML = '<p class="error">Error: ' + err.message + '</p>';
                 }
             });
+
+            // --- NEW DELETE LOGIC ---
+            function toggleBulkDelete() {
+                const anyChecked = Array.from(document.querySelectorAll('.folder-checkbox')).some(cb => cb.checked);
+                document.getElementById('bulkDeleteBtn').style.display = anyChecked ? 'inline-block' : 'none';
+            }
+
+            async function deleteFolder(id) {
+                if (!confirm("Are you sure you want to delete this folder and ALL its files? This cannot be undone.")) return;
+                try {
+                    const res = await fetch('/delete-folder/' + id, { method: 'POST' });
+                    if (!res.ok) throw new Error("Failed to delete");
+                    window.location.reload();
+                } catch (err) {
+                    alert("Error: " + err.message);
+                }
+            }
+
+            async function deleteSelectedFolders() {
+                const checkedBoxes = document.querySelectorAll('.folder-checkbox:checked');
+                if (checkedBoxes.length === 0) return;
+                if (!confirm("Are you sure you want to delete " + checkedBoxes.length + " selected folders and ALL their files?")) return;
+
+                const idsToDelete = Array.from(checkedBoxes).map(cb => cb.dataset.id);
+                
+                for (const id of idsToDelete) {
+                    try {
+                        await fetch('/delete-folder/' + id, { method: 'POST' });
+                    } catch (err) {
+                        console.error("Failed to delete " + id, err);
+                    }
+                }
+                window.location.reload();
+            }
         </script>
         </body></html>
     `;
@@ -160,7 +207,6 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             const fileBuffer = entry.getData();
             const originalName = entry.entryName;
             
-            // FIX: Split by '/' to get only the base filename, then sanitize
             const baseName = originalName.split('/').pop();
             const safeName = baseName.replace(/[^a-zA-Z0-9.\-]/g, '_');
             const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
@@ -183,6 +229,28 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
     } catch (err) {
         console.error("ZIP Extract Error:", err);
         res.status(500).json({ error: 'Failed to extract and upload ZIP: ' + err.message });
+    }
+});
+
+// ---------- API: Delete Folder ----------
+app.post('/delete-folder/:sessionId', async (req, res) => {
+    try {
+        const sessionId = req.params.sessionId;
+        const result = await cloudinary.api.resources({
+            type: 'upload',
+            prefix: `zip-dashboards/${sessionId}/`,
+            max_results: 500
+        });
+        
+        if (result.resources && result.resources.length > 0) {
+            for (const file of result.resources) {
+                await cloudinary.uploader.destroy(file.public_id);
+            }
+        }
+        res.json({ success: true });
+    } catch (err) {
+        console.error("Delete Error:", err);
+        res.status(500).json({ error: 'Failed to delete folder.' });
     }
 });
 
@@ -218,8 +286,6 @@ app.get('/dashboard/:id', async (req, res) => {
             const nameParts = filePathPart.split('__SEP__');
             
             let fileName = nameParts.length > 1 ? nameParts[1] : filePathPart;
-            
-            // FIX: Strip any remaining folder paths from the display name
             fileName = fileName.split('/').pop();
             
             const encodedId = encodeURIComponent(f.public_id);
@@ -312,7 +378,6 @@ app.get('/download/:publicId', async (req, res) => {
         const parts = fullPath.split('__SEP__');
         let displayName = parts.length > 1 ? parts[1] : fullPath.split('/').pop();
         
-        // FIX: Strip folder path for the downloaded file name as well
         displayName = displayName.split('/').pop();
 
         const response = await fetch(fileUrl);
