@@ -18,7 +18,7 @@ const PORT = process.env.PORT || 3000;
 // Use memory storage for the ZIP upload
 const upload = multer({ 
     storage: multer.memoryStorage(),
-    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit for ZIP
+    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
 });
 
 // ---------- Main Dashboard Page (Upload & List Folders) ----------
@@ -26,26 +26,35 @@ app.get('/', async (req, res) => {
     let foldersHtml = '<p style="text-align:center; color:#666;">No folders uploaded yet.</p>';
     
     try {
-        // Fetch all extracted files from Cloudinary to build the folder list
+        // Fetch all extracted files. Added context: true to get the folder names.
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: 'zip-dashboards/',
-            max_results: 500
+            max_results: 500,
+            context: true 
         });
 
         if (result.resources && result.resources.length > 0) {
             const folders = {};
 
             result.resources.forEach(f => {
-                // public_id format: zip-dashboards/SESSIONID/FILENAME
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
                     if (!folders[sessionId]) {
-                        let name = "Untitled Folder";
+                        let name = null;
+                        
+                        // Try to get the custom name from Context
                         if (f.context && f.context.custom && f.context.custom.dashboardName) {
                             name = decodeURIComponent(f.context.custom.dashboardName);
+                        } 
+                        // Fallback: If no name, use the date it was uploaded
+                        else if (f.created_at) {
+                            name = "Folder (" + new Date(f.created_at).toLocaleDateString() + ")";
+                        } else {
+                            name = "Untitled Folder";
                         }
+
                         folders[sessionId] = {
                             id: sessionId,
                             name: name,
@@ -86,8 +95,6 @@ app.get('/', async (req, res) => {
             button:hover { background: #004494; }
             .error { color: #d9534f; font-weight: bold; margin-top: 15px; text-align: center; }
             .success { color: #28a745; font-weight: bold; margin-top: 15px; text-align: center; }
-            
-            /* Folder List Styles */
             .folder-card { display: flex; justify-content: space-between; align-items: center; background: #f9f9f9; border: 1px solid #ddd; padding: 15px; margin-bottom: 10px; border-radius: 6px; }
             .folder-card:hover { background: #f1f1f1; }
             .btn-view { background: #28a745; color: white; padding: 8px 15px; text-decoration: none; border-radius: 4px; font-size: 14px; font-weight: bold; width: auto; display: inline-block; }
@@ -98,7 +105,6 @@ app.get('/', async (req, res) => {
         
         <div class="box">
             <h3>Upload a ZIP Folder</h3>
-            <p style="font-size: 13px; color: #666;">The ZIP will be extracted and the folder will appear below.</p>
             <form id="uploadForm" enctype="multipart/form-data">
                 <input type="text" id="dashName" placeholder="Folder Name (e.g., Jan Payroll) - Required" required>
                 <input type="file" name="zipFile" accept=".zip" required>
@@ -129,7 +135,7 @@ app.get('/', async (req, res) => {
                     if(!res.ok) throw new Error(data.error || 'Failed to upload');
                     
                     status.innerHTML = '<p class="success">✅ ZIP Extracted Successfully! Refreshing...</p>';
-                    setTimeout(() => window.location.reload(), 1500); // Reload to show new folder
+                    setTimeout(() => window.location.reload(), 1500);
                 } catch (err) {
                     status.innerHTML = '<p class="error">Error: ' + err.message + '</p>';
                 }
@@ -148,24 +154,22 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
         const dashboardName = req.body.dashName;
         const sessionId = uuidv4();
         
-        // 1. Read the ZIP from memory
         const zip = new AdmZip(req.file.buffer);
         const zipEntries = zip.getEntries();
 
-        // 2. Loop through every file in the ZIP
         for (const entry of zipEntries) {
-            if (entry.isDirectory) continue; // Skip folders
+            if (entry.isDirectory) continue;
             
             const fileBuffer = entry.getData();
-            const originalName = entry.entryName; // e.g., "JohnDoe.pdf" or "Folder/File.pdf"
+            const originalName = entry.entryName;
             const safeName = originalName.replace(/[^a-zA-Z0-9.\-\/]/g, '_');
 
-            // 3. Upload each extracted file to Cloudinary
             await new Promise((resolve, reject) => {
                 const uploadStream = cloudinary.uploader.upload_stream({
                     folder: `zip-dashboards/${sessionId}`,
                     resource_type: 'auto',
                     public_id: safeName,
+                    // Save the name safely
                     context: `dashboardName=${encodeURIComponent(dashboardName)}`
                 }, (error, result) => {
                     if (error) reject(error);
@@ -187,24 +191,24 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
 app.get('/dashboard/:id', async (req, res) => {
     const sessionId = req.params.id;
     try {
-        // Fetch all extracted files for this specific folder
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: `zip-dashboards/${sessionId}/`,
-            max_results: 500
+            max_results: 500,
+            context: true
         });
         
         if (!result.resources || result.resources.length === 0) {
             return res.status(404).send('<h2 style="text-align:center;">❌ Folder not found or empty. <br><br><a href="/">Go Back</a></h2>');
         }
 
-        // Get the Folder Name
         let dashboardName = "Shared Documents";
         if (result.resources[0].context && result.resources[0].context.custom && result.resources[0].context.custom.dashboardName) {
             dashboardName = decodeURIComponent(result.resources[0].context.custom.dashboardName);
+        } else {
+            dashboardName = "Folder (" + new Date(result.resources[0].created_at).toLocaleDateString() + ")";
         }
 
-        // Build the list of files
         let listHtml = '';
         result.resources.forEach(f => {
             const fileName = f.public_id.replace(`zip-dashboards/${sessionId}/`, '');
@@ -271,13 +275,13 @@ app.get('/dashboard/:id', async (req, res) => {
                 </script>
             </body></html>
         `;
-        res.send(html);
+        res.send(res.send(html));
     } catch (err) {
         res.status(500).send('Server Error: ' + err.message);
     }
 });
 
-// ---------- Download Single File (Reliable Fetch Method) ----------
+// ---------- Download Single File ----------
 app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
@@ -286,7 +290,6 @@ app.get('/download/:publicId', async (req, res) => {
         const result = await cloudinary.api.resource(publicId, { resource_type: 'auto' });
         const fileUrl = result.secure_url;
 
-        // Fetch to handle redirects and prevent corrupted PDFs
         const response = await fetch(fileUrl);
         if (!response.ok) throw new Error('Failed to fetch from Cloudinary');
         
