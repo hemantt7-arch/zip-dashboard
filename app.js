@@ -15,23 +15,20 @@ cloudinary.config({
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Use memory storage for the ZIP upload
 const upload = multer({ 
     storage: multer.memoryStorage(),
-    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+    limits: { fileSize: 50 * 1024 * 1024 } 
 });
 
-// ---------- Main Dashboard Page (Upload & List Folders) ----------
+// ---------- Main Dashboard Page ----------
 app.get('/', async (req, res) => {
     let foldersHtml = '<p style="text-align:center; color:#666;">No folders uploaded yet.</p>';
     
     try {
-        // Fetch all extracted files. Added context: true to get the folder names.
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: 'zip-dashboards/',
-            max_results: 500,
-            context: true 
+            max_results: 500
         });
 
         if (result.resources && result.resources.length > 0) {
@@ -42,17 +39,13 @@ app.get('/', async (req, res) => {
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
                     if (!folders[sessionId]) {
-                        let name = null;
+                        let name = "Untitled Folder";
                         
-                        // Try to get the custom name from Context
-                        if (f.context && f.context.custom && f.context.custom.dashboardName) {
-                            name = decodeURIComponent(f.context.custom.dashboardName);
-                        } 
-                        // Fallback: If no name, use the date it was uploaded
-                        else if (f.created_at) {
+                        // RELIABLE FIX: Read from Tags instead of Context
+                        if (f.tags && f.tags.length > 0) {
+                            name = f.tags[0];
+                        } else if (f.created_at) {
                             name = "Folder (" + new Date(f.created_at).toLocaleDateString() + ")";
-                        } else {
-                            name = "Untitled Folder";
                         }
 
                         folders[sessionId] = {
@@ -169,8 +162,7 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
                     folder: `zip-dashboards/${sessionId}`,
                     resource_type: 'auto',
                     public_id: safeName,
-                    // Save the name safely
-                    context: `dashboardName=${encodeURIComponent(dashboardName)}`
+                    tags: [dashboardName] // RELIABLE FIX: Save the name as a tag
                 }, (error, result) => {
                     if (error) reject(error);
                     else resolve(result);
@@ -194,8 +186,7 @@ app.get('/dashboard/:id', async (req, res) => {
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: `zip-dashboards/${sessionId}/`,
-            max_results: 500,
-            context: true
+            max_results: 500
         });
         
         if (!result.resources || result.resources.length === 0) {
@@ -203,9 +194,9 @@ app.get('/dashboard/:id', async (req, res) => {
         }
 
         let dashboardName = "Shared Documents";
-        if (result.resources[0].context && result.resources[0].context.custom && result.resources[0].context.custom.dashboardName) {
-            dashboardName = decodeURIComponent(result.resources[0].context.custom.dashboardName);
-        } else {
+        if (result.resources[0].tags && result.resources[0].tags.length > 0) {
+            dashboardName = result.resources[0].tags[0];
+        } else if (result.resources[0].created_at) {
             dashboardName = "Folder (" + new Date(result.resources[0].created_at).toLocaleDateString() + ")";
         }
 
@@ -275,7 +266,7 @@ app.get('/dashboard/:id', async (req, res) => {
                 </script>
             </body></html>
         `;
-        res.send(res.send(html));
+        res.send(html);
     } catch (err) {
         res.status(500).send('Server Error: ' + err.message);
     }
