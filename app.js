@@ -35,15 +35,16 @@ app.get('/', async (req, res) => {
             const folders = {};
 
             result.resources.forEach(f => {
+                // Path format: zip-dashboards/SESSIONID/FolderName|||FileName.pdf
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
+                    const nameParts = parts[2].split('|||');
+                    
                     if (!folders[sessionId]) {
                         let name = "Untitled Folder";
-                        
-                        // RELIABLE FIX: Read from Tags instead of Context
-                        if (f.tags && f.tags.length > 0) {
-                            name = f.tags[0];
+                        if (nameParts.length > 1) {
+                            name = decodeURIComponent(nameParts[0]);
                         } else if (f.created_at) {
                             name = "Folder (" + new Date(f.created_at).toLocaleDateString() + ")";
                         }
@@ -156,13 +157,15 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             const fileBuffer = entry.getData();
             const originalName = entry.entryName;
             const safeName = originalName.replace(/[^a-zA-Z0-9.\-\/]/g, '_');
+            
+            // PATH-BASED FIX: Save the name directly into the file path with "|||" separator
+            const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
 
             await new Promise((resolve, reject) => {
                 const uploadStream = cloudinary.uploader.upload_stream({
                     folder: `zip-dashboards/${sessionId}`,
                     resource_type: 'auto',
-                    public_id: safeName,
-                    tags: [dashboardName] // RELIABLE FIX: Save the name as a tag
+                    public_id: `${safeDashName}|||${safeName}`
                 }, (error, result) => {
                     if (error) reject(error);
                     else resolve(result);
@@ -194,15 +197,27 @@ app.get('/dashboard/:id', async (req, res) => {
         }
 
         let dashboardName = "Shared Documents";
-        if (result.resources[0].tags && result.resources[0].tags.length > 0) {
-            dashboardName = result.resources[0].tags[0];
-        } else if (result.resources[0].created_at) {
-            dashboardName = "Folder (" + new Date(result.resources[0].created_at).toLocaleDateString() + ")";
+        
+        // Extract the name from the first file's path
+        const firstFileParts = result.resources[0].public_id.split('/');
+        if (firstFileParts.length >= 3) {
+            const nameParts = firstFileParts[2].split('|||');
+            if (nameParts.length > 1) {
+                dashboardName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
+            }
         }
 
         let listHtml = '';
         result.resources.forEach(f => {
-            const fileName = f.public_id.replace(`zip-dashboards/${sessionId}/`, '');
+            const parts = f.public_id.split('/');
+            let fileName = parts[2];
+            
+            // Remove the hidden prefix to show only the real file name
+            const nameParts = fileName.split('|||');
+            if (nameParts.length > 1) {
+                fileName = nameParts[1];
+            }
+
             const encodedId = encodeURIComponent(f.public_id);
             
             listHtml += `
@@ -276,7 +291,13 @@ app.get('/dashboard/:id', async (req, res) => {
 app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
-        const originalName = publicId.split('/').pop();
+        
+        // Extract the real filename (removing the folder name prefix)
+        let originalName = publicId.split('/').pop();
+        const nameParts = originalName.split('|||');
+        if (nameParts.length > 1) {
+            originalName = nameParts[1];
+        }
         
         const result = await cloudinary.api.resource(publicId, { resource_type: 'auto' });
         const fileUrl = result.secure_url;
