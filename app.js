@@ -38,7 +38,6 @@ app.get('/', async (req, res) => {
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
-                    // Get everything after the session ID folder and split by our separator
                     const fileNamePart = f.public_id.substring(f.public_id.indexOf(sessionId) + sessionId.length + 1);
                     const nameParts = fileNamePart.split('__SEP__');
                     
@@ -161,8 +160,9 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             const fileBuffer = entry.getData();
             const originalName = entry.entryName;
             
-            // FIX: Regex completely removes slashes now to prevent hidden subfolders
-            const safeName = originalName.replace(/[^a-zA-Z0-9.\-]/g, '_');
+            // FIX: Split by '/' to get only the base filename, then sanitize
+            const baseName = originalName.split('/').pop();
+            const safeName = baseName.replace(/[^a-zA-Z0-9.\-]/g, '_');
             const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
 
             await new Promise((resolve, reject) => {
@@ -214,11 +214,13 @@ app.get('/dashboard/:id', async (req, res) => {
 
         let listHtml = '';
         result.resources.forEach(f => {
-            // Safely extract just the file name, ignoring the folder part
             const filePathPart = f.public_id.substring(f.public_id.indexOf(sessionId) + sessionId.length + 1);
             const nameParts = filePathPart.split('__SEP__');
             
             let fileName = nameParts.length > 1 ? nameParts[1] : filePathPart;
+            
+            // FIX: Strip any remaining folder paths from the display name
+            fileName = fileName.split('/').pop();
             
             const encodedId = encodeURIComponent(f.public_id);
             
@@ -294,7 +296,6 @@ app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
         
-        // Safely fetch the file using its exact ID
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: publicId,
@@ -307,10 +308,12 @@ app.get('/download/:publicId', async (req, res) => {
 
         const fileUrl = result.resources[0].secure_url;
         
-        // Extract the correct filename for download
         const fullPath = result.resources[0].public_id;
         const parts = fullPath.split('__SEP__');
         let displayName = parts.length > 1 ? parts[1] : fullPath.split('/').pop();
+        
+        // FIX: Strip folder path for the downloaded file name as well
+        displayName = displayName.split('/').pop();
 
         const response = await fetch(fileUrl);
         if (!response.ok) throw new Error('Failed to fetch from Cloudinary');
