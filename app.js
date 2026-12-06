@@ -35,7 +35,6 @@ app.get('/', async (req, res) => {
             const folders = {};
 
             result.resources.forEach(f => {
-                // Path format: zip-dashboards/SESSIONID/FolderName__SEP__FileName.pdf
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
@@ -44,7 +43,6 @@ app.get('/', async (req, res) => {
                     if (!folders[sessionId]) {
                         let name = "Untitled Folder";
                         if (nameParts.length > 1) {
-                            // Decode the folder name back to normal
                             const decodedName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
                             if (decodedName && decodedName !== 'undefined') {
                                 name = decodedName;
@@ -104,7 +102,6 @@ app.get('/', async (req, res) => {
         <div class="box">
             <h3>Upload a ZIP Folder</h3>
             <form id="uploadForm" enctype="multipart/form-data">
-                <!-- BUG FIXED HERE: Added name="dashName" -->
                 <input type="text" id="dashName" name="dashName" placeholder="Folder Name (e.g., Jan Payroll) - Required" required>
                 <input type="file" name="zipFile" accept=".zip" required>
                 <button type="submit">Upload & Extract ZIP</button>
@@ -150,7 +147,6 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No ZIP file uploaded.' });
         
-        // Safely fallback if name is somehow missing
         const dashboardName = req.body.dashName || "Untitled Folder";
         const sessionId = uuidv4();
         
@@ -162,9 +158,9 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             
             const fileBuffer = entry.getData();
             const originalName = entry.entryName;
-            const safeName = originalName.replace(/[^a-zA-Z0-9.\-\/]/g, '_');
             
-            // Save the name directly into the path with a safe separator
+            // FIX: Replaced '/' with '_' to flatten folders and prevent Cloudinary subfolder issues
+            const safeName = originalName.replace(/[^a-zA-Z0-9.\-]/g, '_');
             const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
 
             await new Promise((resolve, reject) => {
@@ -203,8 +199,6 @@ app.get('/dashboard/:id', async (req, res) => {
         }
 
         let dashboardName = "Shared Documents";
-        
-        // Extract the name from the first file's path
         const firstFileParts = result.resources[0].public_id.split('/');
         if (firstFileParts.length >= 3) {
             const nameParts = firstFileParts[2].split('__SEP__');
@@ -221,7 +215,6 @@ app.get('/dashboard/:id', async (req, res) => {
             const parts = f.public_id.split('/');
             let fileName = parts[2];
             
-            // Remove the hidden prefix to show only the real file name
             const nameParts = fileName.split('__SEP__');
             if (nameParts.length > 1) {
                 fileName = nameParts[1];
@@ -301,27 +294,39 @@ app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
         
-        let originalName = publicId.split('/').pop();
-        const nameParts = originalName.split('__SEP__');
-        if (nameParts.length > 1) {
-            originalName = nameParts[1]; // Remove the folder name prefix for the download
+        // Use api.resources with prefix to handle any tricky file paths reliably
+        const result = await cloudinary.api.resources({
+            type: 'upload',
+            prefix: publicId,
+            max_results: 1
+        });
+
+        if (!result.resources || result.resources.length === 0) {
+            return res.status(404).send('File not found in Cloudinary.');
         }
+
+        const fileUrl = result.resources[0].secure_url;
         
-        const result = await cloudinary.api.resource(publicId, { resource_type: 'auto' });
-        const fileUrl = result.secure_url;
+        // Get the real filename from the database result
+        let actualName = result.resources[0].public_id.split('/').pop();
+        let displayName = actualName;
+        
+        if (displayName.includes('__SEP__')) {
+             displayName = displayName.split('__SEP__')[1];
+        }
 
         const response = await fetch(fileUrl);
         if (!response.ok) throw new Error('Failed to fetch from Cloudinary');
         
         const buffer = Buffer.from(await response.arrayBuffer());
 
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(originalName)}"`);
+        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(displayName)}"`);
         res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
         res.send(buffer);
 
     } catch (err) {
         console.error("Download Error:", err);
-        res.status(500).send('Error downloading file.');
+        res.status(500).send('Error downloading file. ' + err.message);
     }
 });
 
