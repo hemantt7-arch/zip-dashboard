@@ -38,7 +38,9 @@ app.get('/', async (req, res) => {
                 const parts = f.public_id.split('/');
                 if (parts.length >= 3) {
                     const sessionId = parts[1];
-                    const nameParts = parts[2].split('__SEP__');
+                    // Get everything after the session ID folder and split by our separator
+                    const fileNamePart = f.public_id.substring(f.public_id.indexOf(sessionId) + sessionId.length + 1);
+                    const nameParts = fileNamePart.split('__SEP__');
                     
                     if (!folders[sessionId]) {
                         let name = "Untitled Folder";
@@ -159,7 +161,7 @@ app.post('/upload-zip', upload.single('zipFile'), async (req, res) => {
             const fileBuffer = entry.getData();
             const originalName = entry.entryName;
             
-            // FIX: Replaced '/' with '_' to flatten folders and prevent Cloudinary subfolder issues
+            // FIX: Regex completely removes slashes now to prevent hidden subfolders
             const safeName = originalName.replace(/[^a-zA-Z0-9.\-]/g, '_');
             const safeDashName = encodeURIComponent(dashboardName).replace(/%/g, '_'); 
 
@@ -199,27 +201,25 @@ app.get('/dashboard/:id', async (req, res) => {
         }
 
         let dashboardName = "Shared Documents";
-        const firstFileParts = result.resources[0].public_id.split('/');
-        if (firstFileParts.length >= 3) {
-            const nameParts = firstFileParts[2].split('__SEP__');
-            if (nameParts.length > 1) {
-                const decodedName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
-                if (decodedName && decodedName !== 'undefined') {
-                    dashboardName = decodedName;
-                }
+        const firstFileId = result.resources[0].public_id;
+        const fileNamePart = firstFileId.substring(firstFileId.indexOf(sessionId) + sessionId.length + 1);
+        const nameParts = fileNamePart.split('__SEP__');
+        
+        if (nameParts.length > 1) {
+            const decodedName = decodeURIComponent(nameParts[0].replace(/_/g, '%'));
+            if (decodedName && decodedName !== 'undefined') {
+                dashboardName = decodedName;
             }
         }
 
         let listHtml = '';
         result.resources.forEach(f => {
-            const parts = f.public_id.split('/');
-            let fileName = parts[2];
+            // Safely extract just the file name, ignoring the folder part
+            const filePathPart = f.public_id.substring(f.public_id.indexOf(sessionId) + sessionId.length + 1);
+            const nameParts = filePathPart.split('__SEP__');
             
-            const nameParts = fileName.split('__SEP__');
-            if (nameParts.length > 1) {
-                fileName = nameParts[1];
-            }
-
+            let fileName = nameParts.length > 1 ? nameParts[1] : filePathPart;
+            
             const encodedId = encodeURIComponent(f.public_id);
             
             listHtml += `
@@ -294,7 +294,7 @@ app.get('/download/:publicId', async (req, res) => {
     try {
         const publicId = decodeURIComponent(req.params.publicId);
         
-        // Use api.resources with prefix to handle any tricky file paths reliably
+        // Safely fetch the file using its exact ID
         const result = await cloudinary.api.resources({
             type: 'upload',
             prefix: publicId,
@@ -307,13 +307,10 @@ app.get('/download/:publicId', async (req, res) => {
 
         const fileUrl = result.resources[0].secure_url;
         
-        // Get the real filename from the database result
-        let actualName = result.resources[0].public_id.split('/').pop();
-        let displayName = actualName;
-        
-        if (displayName.includes('__SEP__')) {
-             displayName = displayName.split('__SEP__')[1];
-        }
+        // Extract the correct filename for download
+        const fullPath = result.resources[0].public_id;
+        const parts = fullPath.split('__SEP__');
+        let displayName = parts.length > 1 ? parts[1] : fullPath.split('/').pop();
 
         const response = await fetch(fileUrl);
         if (!response.ok) throw new Error('Failed to fetch from Cloudinary');
